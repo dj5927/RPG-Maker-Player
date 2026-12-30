@@ -28,6 +28,8 @@ with tempfile.TemporaryDirectory(prefix='rpgmp-arm64-') as temp:
     node=['qemu-aarch64','-L','/usr/aarch64-linux-gnu','-E','LD_LIBRARY_PATH='+str(pm/'lib')+':/usr/lib/aarch64-linux-gnu',str(pm/'bin/node')]
     call(node+['--version'])
     call(node+[str(pm/'share/pmjs/tools/package-self-test.cjs'),str(pm)],timeout=120)
+    call(node+[str(repo/'duolite/test-parent-fd.cjs')],timeout=60)
+    call(['patch','--dry-run','-p1','-d',str(pm/'share/pmjs'),'-i',str(repo/'duolite/pmjs-supervisor-lease.patch')])
     print('PMJS runner header:',(pm/'bin/pmjs').read_text().splitlines()[:15])
     # Write a local shell adapter for QEMU only on the Linux test host.
     wrapper=root/'quix-qemu'

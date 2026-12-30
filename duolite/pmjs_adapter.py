@@ -45,20 +45,30 @@ def source_adapter(game, changes):
 })();
 '''
 
+def checked_directory(path,data):
+    if not path.is_relative_to(data) or path == data:
+        raise player.Refused("PMJS directory outside data root")
+    for parent in (path,*path.parents):
+        if not parent.is_relative_to(data): break
+        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            raise player.Refused("unsafe PMJS directory: "+str(parent))
+    return path
+
 def prepare(game,data,pmjs,profile):
     if game.native: raise player.Refused("RGSS uses existing MKXP")
     changes=player.patch_texts(game,profile)
     adapter=source_adapter(game,changes)
     cmd=player.pmjs_plan(game,data,pmjs)
-    state=Path(cmd[cmd.index("--state")+1])
-    for parent in (state,*state.parents):
-        if parent.is_relative_to(data) and parent.is_symlink():
-            raise player.Refused("unsafe PMJS state path")
+    state=checked_directory(Path(cmd[cmd.index("--state")+1]),data)
+    save=checked_directory(Path(cmd[cmd.index("--save-root")+1]),data)
+    checked_directory(Path(cmd[cmd.index("--asset-cache-root")+1]),data)
     # Preserve an existing legacy save directory and avoid silent split saves.
     legacy=player.locate(game.webroot,"save")
     if legacy and (not legacy.is_dir() or any(legacy.iterdir())):
         raise player.Refused("existing game saves require explicit verified import")
     state.mkdir(parents=True,exist_ok=True)
+    save.mkdir(parents=True,exist_ok=True)
+    checked_directory(save,data)
     config=state/"duolite-config.json"
     script=state/"duolite-profile.js"
     receipt=state/"duolite-managed.json"

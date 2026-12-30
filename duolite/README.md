@@ -108,7 +108,7 @@ to inspect ELF dependencies and execute actual ARM64 release components;
 `qa_rgss.py` tests the existing shared preload with local Ruby versions.
 Host/ARM64 dummy tests are not physical frame-rate measurements.
 
-Recorded verification: 10 Python unit tests; 27 RGSS profile cases across
+Recorded verification: 11 Python unit tests; 27 RGSS profile cases across
 Ruby 1.8.7, 1.9.3 and 3.2.3 (3.1 still pending); PMJS ARM64 package
 inventory/native-addon self-test (317 files); two actual Quix ARM64 synthetic
 MV/MZ boots, profile enable/disable and localStorage reopen; actual PMJS
@@ -116,6 +116,35 @@ ARM64 Node plugin interceptor tests for both engine labels. These are
 synthetic workloads, not commercial game compatibility or physical FPS tests.
 The x86_64 Quix release is not compatible with the Ubuntu 24.04 QA host
 (GLIBC_2.43/ICU77); ARM64 portable quix and node report max GLIBC_2.28.
+
+## Duo Lite display and save integration checkpoint
+
+The actual [Beta 74 firmware](https://github.com/dj5927/BananaLinux-Duo/tree/v0.8.0.42-beta74)
+has a qualified native RPG owner route for EasyRPG/MKXP. Its upper DSI-1
+portrait panel is logically rotated 270 degrees; the lower panel is DP-1.
+PMJS's pinned supervisor originally forwards only stdin/stdout/stderr and
+IPC to its Node worker, losing the inherited display descriptor. The candidate
+`pmjs-supervisor-lease.patch` and `pmjs-parent-fd.cjs` forward the already
+qualified upper-panel descriptor to the child at FD 4, with a matching
+environment value. Install the helper under the patched runner/process
+directory as duolite-parent-fd.cjs. The helper does not open a GPU device or
+grant permissions. The patch dry-run matched the pinned ARM64 package;
+actual ARM64 Node verified descriptor transfer to a harmless child using
+/dev/null, and rejects that non-DRM descriptor in normal operation. No real
+DRM lease was used in QA.
+
+The native SDL rendering/rotation path, F-menu pause/resume and audio
+ownership still require end-to-end validation; suspending the entire worker
+would interfere with its supervisor heartbeat, so do not treat SIGSTOP as a
+qualified menu implementation. The shipped firmware remains unchanged.
+
+PMJS preparation checks both the state and save directory ancestry and refuses
+unsafe links or non-directory ancestors. A regression test verified that a
+linked save root does not write into the linked destination. The save ID is
+stable under a changed mount prefix only if the path relative to data remains
+unchanged; moving/renaming a game creates a new ID. Do not silently claim
+existing saves or merge different engine backends. Explicit verified import
+is needed for moved games and format changes.
 
 ## Required before shipping
 

@@ -133,6 +133,17 @@ class PlayerTests(unittest.TestCase):
         adapter.write_text(original,encoding="utf8",newline="")
         rule["file"]="js/main.js";rule["find"]="test = 1"
         with self.assertRaises(p.Refused):prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":True,"patches":[rule]})
+    def test_pmjs_save_directory_guard(self):
+        from pmjs_adapter import prepare
+        g=p.detect(web(self.root/"saveguard"))
+        cmd=p.pmjs_plan(g,self.root,Path("/native/bin/pmjs"))
+        save=Path(cmd[cmd.index("--save-root")+1])
+        save.parent.mkdir(parents=True)
+        outside=self.root/"other-data";outside.mkdir()
+        save.symlink_to(outside,target_is_directory=True)
+        with self.assertRaises(p.Refused):
+            prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":False})
+        self.assertEqual(list(outside.iterdir()),[])
     def test_json_duplicate(self):
         f=put(self.root,"bad.json",'{"schema":2,"schema":1}')
         with self.assertRaises(p.Refused):p.load_json(f)
