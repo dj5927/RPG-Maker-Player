@@ -192,6 +192,7 @@ class PlayerTests(unittest.TestCase):
             "BANANA_TOP_ROTATION":"270","BANANA_TOUCH_TOP":"4a88000.i2c","BANANA_TOUCH":"4c80000.i2c",
             "SDL_VIDEODRIVER":"offscreen","SDL_BANANA_PANELS":"top","SDL_BANANA_TOP":"DSI-1","BANANA_DRM_LEASE_FD":"4"}
         self.assertEqual(exact_environment(env,123),4)
+        self.assertEqual(exact_environment(env|{'BANANA_DUO_MVMZ_SESSION':'duolite-mvmz-owner-test-v1'},123),4)
         with self.assertRaises(p.Refused):exact_environment(env,124)
         with self.assertRaises(p.Refused):exact_environment(env|{"SDL_VIDEODRIVER":"kmsdrm"},123)
         with self.assertRaises(p.Refused):exact_environment(env|{"BANANA_DRM_LEASE_FD":"2"},123)

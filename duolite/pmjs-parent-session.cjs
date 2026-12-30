@@ -71,7 +71,7 @@ function createControl(marker, fifo, owner=0) {
 function resolveParent(env=host.env, ppid=host.ppid, uid=host.getuid?.()) {
   if (env.BANANA_DUO_MVMZ_SESSION===undefined) return null;
   const parent=String(ppid);
-  if(env.BANANA_DUO_MVMZ_SESSION!==signature||uid!==0||ppid<2||
+  if(![signature,'duolite-mvmz-owner-test-v1'].includes(env.BANANA_DUO_MVMZ_SESSION)||uid!==0||ppid<2||
      env.BANANA_MVMZ_PARENT_PID!==parent||
      env.BANANA_SA_PAUSE_FILE!=='/run/banana/rpg-pause-'+parent||
      env.BANANA_RA_CMD!=='/run/banana/retroarch.cmd'||

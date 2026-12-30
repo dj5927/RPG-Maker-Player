@@ -160,8 +160,7 @@ The second development checkpoint adds a source-level native owner candidate:
   This is a test baseline, not a measured FPS improvement or a zero-copy path.
   PMJS dynamically links firmware SDL2/EGL/GLES rather than shipping substitutes.
 - The native launch route requires the actual qualified immutable parent and
-  runtime. No qualification marker is generated here; a separate local test
-  image and device-owner qualification are required before enabling it.
+  runtime. The separate local test session requires the existing immutable owner-local marker, no OTA activation marker, and a distinct MV/MZ test-only marker. No production qualification marker is generated here. Physical device-owner qualification remains separate.
   No firmware, public release or OTA is changed.
 
 `qa_pmjs_owner.py` tests real ARM64 graphics, scheduler/FIFO state, synthetic
@@ -186,9 +185,9 @@ system image uses LZ4 with 128 KiB blocks; a standalone candidate compressed
 with the same settings is 71,843,840 bytes (~68.5 MiB). Base plus candidate
 estimate is 790,228,992 bytes, leaving about 270 MiB in a 1 GiB slot, before
 the final UI replacement and package composition. No bootable image or
-OTA was made. Full third-party license/corresponding-source review, exact
-Duo firmware build flags, image composition and physical testing must
-precede distribution.
+OTA was made. The actual board-menu build also succeeded with the existing Buildroot GCC 14.3 SDK, Cortex-A73, ALSA, all 31 Beta74 BananaFront patches and the Duo original-menu/FBNeo/GBADS owner flags. The stripped ARM64 UI was verified against actual Beta74 libraries. Beta75 differs from Beta74 in the release catalog only, not the candidate source files. Full third-party license/corresponding-source review and physical testing must precede distribution.
+
+The offline `compose_private_test.py` uses the verified public Beta74 OTA kernel, DTB and root, the independently built UI, and the staged runtime. It produces a separate expendable-SD test artifact with the original FAT16/GPT A/B layout and a distinct test-only marker, never a production qualification marker or OTA publication. The original system data and current installed device are untouched.
 
 PMJS preparation checks state, asset cache and save directory ancestry and refuses unsafe links or non-directory ancestors. Generated config and plugin adapter are published as one content-addressed generation; interrupted first writes or publication leave prior generations and saves untouched. A regression test verified that a
 linked save root does not write into the linked destination. The save ID is

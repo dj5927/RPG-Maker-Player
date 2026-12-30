@@ -72,7 +72,7 @@ inline Project inspect(const fs::path& dir,const std::string& id,bool allowWeb=f
     return s
 def library(s):
     s=change(s,'#include "rpg_projects.h"','#include "rpg_projects.h"\n#include "duo-mvmz-owner.h"')
-    s=change(s,'rpg::scan(dir, def.id, found);','rpg::scan(dir, def.id, found,"",0,detectBoard()=="duolite" && duo_mvmz::qualified());')
+    s=change(s,'rpg::scan(dir, def.id, found);','rpg::scan(dir, def.id, found,"",0,detectBoard()=="duolite" && duo_mvmz::session());')
     return s
 def main(s):
     s=change(s,'if (sys != "mkxp" && sys != "easyrpg" && sys!="ports"','if (sys != "mkxp" && sys != "easyrpg" && sys!="mvmz" && sys!="ports"')
@@ -88,7 +88,7 @@ def main(s):
     s=change(s,'gameSysId = sd.id;','''const bool liteMvmz=sd.id=="mkxp" && banana::detectBoard()=="duolite" && rpg::isWebEntry(rom);
         gameSysId = liteMvmz?"mvmz":sd.id;''')
     s=change(s,'const std::string run = nativeKyuhachi ?','const std::string run = liteMvmz ? duo_mvmz::route : nativeKyuhachi ?')
-    s=change(s,'const bool nativeNds=banana::detectBoard()=="duolite" && sd.id=="nds";','''if(liteMvmz && (!duo_mvmz::qualified() || run!=duo_mvmz::route ||
+    s=change(s,'const bool nativeNds=banana::detectBoard()=="duolite" && sd.id=="nds";','''if(liteMvmz && (!duo_mvmz::session() || run!=duo_mvmz::route ||
                 !disp.duoEasyRpgReady() || !input.hasTouch(1))) {
             std::lock_guard<std::mutex> l(worker.uiLock);
             ui->setLibrary(lib.currentShelf(),game);
@@ -112,8 +112,9 @@ def main(s):
     s=change(s,'if (sd.id == "mkxp") {','if (!liteMvmz && sd.id == "mkxp") {')
     s=change(s,'else unsetenv("BANANA_DUO_EASYRPG_SESSION");','''else unsetenv("BANANA_DUO_EASYRPG_SESSION");
             if(liteMvmz) {
-                if(!duo_mvmz::qualified())_exit(126);
-                setenv("BANANA_DUO_MVMZ_SESSION",duo_mvmz::signature,1);
+                const char* identity=duo_mvmz::session();
+                if(!identity)_exit(126);
+                setenv("BANANA_DUO_MVMZ_SESSION",identity,1);
             } else unsetenv("BANANA_DUO_MVMZ_SESSION");''')
     s=change(s,'if(liteEasyRpg) execl("/usr/libexec/banana/run-rpg-duolite"','if(liteMvmz) execl("/usr/libexec/banana/run-mvmz-duolite","run-mvmz-duolite",rom.c_str(),(char*)nullptr);\n            else if(liteEasyRpg) execl("/usr/libexec/banana/run-rpg-duolite"')
     return s

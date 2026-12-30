@@ -8,9 +8,11 @@ FAMILY=Path("/etc/banana/update-family")
 QUALIFIED=Path("/etc/banana/duolite-mvmz-owner-qualified")
 RUNTIME=Path("/usr/lib/banana/rpg/pmjs/bin/pmjs")
 SIGNATURE="duolite-mvmz-owner-v1"
+TEST_SIGNATURE="duolite-mvmz-owner-test-v1"
 
 def exact_environment(env,pid):
-    expected={"BANANA_DUO_MVMZ_SESSION":SIGNATURE,"BANANA_SA_PAUSE_FILE":f"/run/banana/rpg-pause-{pid}",
+    if env.get("BANANA_DUO_MVMZ_SESSION") not in (SIGNATURE,TEST_SIGNATURE):raise player.Refused("invalid MV/MZ session")
+    expected={"BANANA_SA_PAUSE_FILE":f"/run/banana/rpg-pause-{pid}",
         "BANANA_RA_CMD":"/run/banana/retroarch.cmd","BANANA_TOP":"DSI-1","BANANA_BOTTOM":"DP-1",
         "BANANA_TOP_ROTATION":"270","BANANA_TOUCH_TOP":"4a88000.i2c","BANANA_TOUCH":"4c80000.i2c",
         "SDL_VIDEODRIVER":"offscreen","SDL_BANANA_PANELS":"top","SDL_BANANA_TOP":"DSI-1"}
@@ -39,7 +41,13 @@ def require_owner(game,data,binary):
     if os.getuid()!=0: raise player.Refused("parent owner identity missing")
     immutable_marker(BOARD,"duolite")
     immutable_marker(FAMILY,"duolite-rgds-v1")
-    immutable_marker(QUALIFIED,SIGNATURE)
+    session=os.environ.get("BANANA_DUO_MVMZ_SESSION")
+    if session==TEST_SIGNATURE:
+        if os.path.lexists("/etc/banana/update-enabled"):raise player.Refused("test-only image may not enable OTA")
+        immutable_marker(Path("/etc/banana/owner-local-test-only"),"duolite-owner-local-sd-test-not-ota-v1.0")
+        immutable_marker(Path("/etc/banana/duolite-mvmz-owner-test"),TEST_SIGNATURE)
+    elif session==SIGNATURE:immutable_marker(QUALIFIED,SIGNATURE)
+    else:raise player.Refused("unknown owner session")
     fd=exact_environment(os.environ,os.getpid())
     st=os.fstat(fd)
     if not stat.S_ISCHR(st.st_mode) or os.major(st.st_rdev)!=226:

@@ -6,11 +6,18 @@ set -eu
 case "$1" in *[iI][nN][dD][eE][xX].[hH][tT][mM][lL]) ;; *) exit 2;; esac
 [ "$(cat /etc/banana/board 2>/dev/null)" = duolite ] &&
 [ "$(cat /etc/banana/update-family 2>/dev/null)" = duolite-rgds-v1 ] &&
-[ "${BANANA_DUO_MVMZ_SESSION:-}" = duolite-mvmz-owner-v1 ] &&
-[ "$(cat /etc/banana/duolite-mvmz-owner-qualified 2>/dev/null)" = duolite-mvmz-owner-v1 ] &&
 [ "${BANANA_SA_PAUSE_FILE:-}" = "/run/banana/rpg-pause-$$" ] || {
     echo 'MV/MZ: qualified Duo Lite parent session required' >&2; exit 3;
 }
+case "${BANANA_DUO_MVMZ_SESSION:-}" in
+duolite-mvmz-owner-v1)
+    [ "$(cat /etc/banana/duolite-mvmz-owner-qualified 2>/dev/null)" = duolite-mvmz-owner-v1 ] || exit 3;;
+duolite-mvmz-owner-test-v1)
+    [ ! -e /etc/banana/update-enabled ] && [ ! -L /etc/banana/update-enabled ] &&
+    [ "$(cat /etc/banana/owner-local-test-only 2>/dev/null)" = duolite-owner-local-sd-test-not-ota-v1.0 ] &&
+    [ "$(cat /etc/banana/duolite-mvmz-owner-test 2>/dev/null)" = duolite-mvmz-owner-test-v1 ] || exit 3;;
+*) exit 3;;
+esac
 . /usr/libexec/banana/duolite-launch-hardware
 duo_top_lease &&
 [ "${BANANA_RA_CMD:-}" = /run/banana/retroarch.cmd ] &&

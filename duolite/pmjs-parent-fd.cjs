@@ -9,7 +9,7 @@ function inheritedLeaseOptions(environment, fstat = fs.fstatSync) {
   const raw = env.BANANA_DRM_LEASE_FD;
   const managed = env.BANANA_DUO_MVMZ_SESSION !== undefined;
   if (managed) {
-    if (env.BANANA_DUO_MVMZ_SESSION !== 'duolite-mvmz-owner-v1' ||
+    if (!['duolite-mvmz-owner-v1','duolite-mvmz-owner-test-v1'].includes(env.BANANA_DUO_MVMZ_SESSION) ||
         process.getuid?.() !== 0 ||
         env.BANANA_SA_PAUSE_FILE !== '/run/banana/rpg-pause-'+process.pid ||
         env.BANANA_RA_CMD !== '/run/banana/retroarch.cmd' || !raw)

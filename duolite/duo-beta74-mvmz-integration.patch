@@ -122,7 +122,7 @@
  				{
  					std::vector<rpg::Project> found;
 -					rpg::scan(dir, def.id, found);
-+					rpg::scan(dir, def.id, found,"",0,detectBoard()=="duolite" && duo_mvmz::qualified());
++					rpg::scan(dir, def.id, found,"",0,detectBoard()=="duolite" && duo_mvmz::session());
  					for (const auto& p : found) { rels.push_back(p.rel); projects.emplace(p.rel, p); }
  				}
  				else if (native3ds::isSystem(def.id)) {
@@ -222,7 +222,7 @@
              dirty=true;
              return false;
          }
-+        if(liteMvmz && (!duo_mvmz::qualified() || run!=duo_mvmz::route ||
++        if(liteMvmz && (!duo_mvmz::session() || run!=duo_mvmz::route ||
 +                !disp.duoEasyRpgReady() || !input.hasTouch(1))) {
 +            std::lock_guard<std::mutex> l(worker.uiLock);
 +            ui->setLibrary(lib.currentShelf(),game);
@@ -283,18 +283,19 @@
  		    socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, mkxpText)==0)
  			mkxpTextWrite=mkxpText[0];
  		// What the launcher says (its stdout and its stderr) goes to a file of this game's own, and from there into the
-@@ -5368,6 +5378,10 @@
+@@ -5368,6 +5378,11 @@
                  setenv("BANANA_DUO_EASYRPG_SESSION",identity,1);
              }
              else unsetenv("BANANA_DUO_EASYRPG_SESSION");
 +            if(liteMvmz) {
-+                if(!duo_mvmz::qualified())_exit(126);
-+                setenv("BANANA_DUO_MVMZ_SESSION",duo_mvmz::signature,1);
++                const char* identity=duo_mvmz::session();
++                if(!identity)_exit(126);
++                setenv("BANANA_DUO_MVMZ_SESSION",identity,1);
 +            } else unsetenv("BANANA_DUO_MVMZ_SESSION");
              dualFbneo.childEnvironment();
              unsetenv("BANANA_GBADS_LOWER_FD");unsetenv("BANANA_GBADS_LOWER_GENERATION");
              if(nativeGbads && !dualGbads.childEnvironment()) _exit(126);
-@@ -5393,11 +5407,11 @@
+@@ -5393,11 +5408,11 @@
  			if ((nativeRpg && panel) || nativePort || nativeEasy) {
  				const std::string pausePath="/run/banana/rpg-pause-"+std::to_string(getpid());
  				unlink(pausePath.c_str());
@@ -308,7 +309,7 @@
  				unsetenv("BANANA_MKXP_TEXT_FD");
  				if (mkxpText[0]>=0) ::close(mkxpText[0]);
  				if (mkxpText[1]>=0 && fcntl(mkxpText[1], F_SETFD, 0)==0)
-@@ -5458,7 +5472,8 @@
+@@ -5458,7 +5473,8 @@
                  execl(DuoGbadsOwner::launcher,DuoGbadsOwner::launcher,rom.c_str(),(char*)nullptr);
                  _exit(126); // never execute a fallback stock or DRM-master route
              }

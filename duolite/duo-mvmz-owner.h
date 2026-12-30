@@ -6,8 +6,11 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <cstring>
+#include <cerrno>
+#include "duo-easyrpg-owner.h"
 namespace banana::duo_mvmz {
 inline constexpr char signature[]="duolite-mvmz-owner-v1";
+inline constexpr char test_signature[]="duolite-mvmz-owner-test-v1";
 inline constexpr char route[]="/usr/libexec/banana/run-mvmz-duolite %ROM%";
 inline bool qualified() {
     constexpr char path[]="/etc/banana/duolite-mvmz-owner-qualified";
@@ -20,5 +23,17 @@ inline bool qualified() {
         read(f,bytes,sizeof bytes)==sizeof marker-1&&!memcmp(bytes,marker,sizeof marker-1);
     close(f);
     return ok && access("/usr/libexec/banana/run-mvmz-duolite",X_OK)==0;
+}
+inline bool ownerTest() {
+    struct stat s{};
+    if(lstat("/etc/banana/update-enabled",&s)==0||errno!=ENOENT)return false;
+    return duo_easyrpg::ownerTestMarker("/etc/banana/owner-local-test-only","duolite-owner-local-sd-test-not-ota-v1.0\n") &&
+           duo_easyrpg::ownerTestMarker("/etc/banana/duolite-mvmz-owner-test","duolite-mvmz-owner-test-v1\n") &&
+           access("/usr/libexec/banana/run-mvmz-duolite",X_OK)==0;
+}
+inline const char* session() {
+    if(qualified())return signature;
+    if(ownerTest())return test_signature;
+    return nullptr;
 }
 }

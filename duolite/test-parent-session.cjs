@@ -13,6 +13,7 @@ async function main(){
   assert.equal(resolveParent({}),null);
   const identity={BANANA_DUO_MVMZ_SESSION:'duolite-mvmz-owner-v1',BANANA_MVMZ_PARENT_PID:'123',BANANA_SA_PAUSE_FILE:'/run/banana/rpg-pause-123',BANANA_RA_CMD:'/run/banana/retroarch.cmd',BANANA_DRM_LEASE_FD:'4',BANANA_TOP:'DSI-1',BANANA_BOTTOM:'DP-1',BANANA_TOP_ROTATION:'270'};
   assert.equal(resolveParent(identity,123,0).marker,identity.BANANA_SA_PAUSE_FILE);
+  assert.equal(resolveParent({...identity,BANANA_DUO_MVMZ_SESSION:'duolite-mvmz-owner-test-v1'},123,0).marker,identity.BANANA_SA_PAUSE_FILE);
   assert.throws(()=>resolveParent(identity,124,0),/mismatch/);
   assert.throws(()=>resolveParent(identity,123,102),/mismatch/);
   const c=createControl(marker,fifo,uid);
