@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compose a local-only expendable SD test image; never a device or OTA."""
 from pathlib import Path
-import argparse,hashlib,json,os,shutil,subprocess,tarfile,tempfile,uuid
+import argparse,hashlib,json,os,runpy,shutil,subprocess,tarfile,tempfile,uuid
 HERE=Path(__file__).resolve().parent
 QA=HERE.parent/".duolite-qa"
 PIN="998dfe5406f1c4e85cddcdfe216208f61d8edcf66b49f6ef685455dbfec3f1e4"
@@ -76,10 +76,17 @@ def compose(stage,ui,out):
                 with p.open("rb") as i:shutil.copyfileobj(i,f)
         proof=subprocess.check_output(["python3",str(board/"verify-duolite-ab.py"),"verify",str(raw),str(squash)],text=True)
         print(proof,flush=True)
+        verifier=runpy.run_path(str(board/"verify-duolite-ab.py"))
+        with verifier["local"](raw) as f: observed_ids=verifier["layout"](f)
+        boot_check=work/"boot-check";boot_check.mkdir()
+        boot_proof=verifier["verify_boot"](raw,observed_ids,boot_check)
+        for name,source_name in (("Image","Image"),("dtbs/qcom/sm6125-retroid-pocket-duo-lite.dtb","sm6125-retroid-pocket-duo-lite.dtb")):
+            if boot_proof[name]["sha256"]!=digest(old/source_name):raise ValueError("boot asset changed")
+        print("PASS FAT16 and exact boot assets",flush=True)
         final=out/"BananaOS-DuoLite-Beta74-RPGMP-PRIVATE-TEST.img.gz"
         with final.open("xb") as f:subprocess.run(["gzip","-1","-c",str(raw)],stdout=f,check=True)
         call("python3",board/"verify-duolite-ab.py","verify",raw,squash,"--gzip",final)
-        receipt={"format":"duolite-rpgmp-private-sd-test-v1","public_baseline_sha256":PIN,"physical_boot_verified":False,"ota_enabled":False,"public_distribution_approved":False,"original_ui_sha256":original_hash,"candidate_ui_sha256":digest(ui),"rootfs_sha256":digest(squash),"rootfs_bytes":squash.stat().st_size,"image_sha256":digest(final),"image_bytes":final.stat().st_size,"verification":json.loads(proof)}
+        receipt={"format":"duolite-rpgmp-private-sd-test-v1","public_baseline_sha256":PIN,"physical_boot_verified":False,"ota_enabled":False,"public_distribution_approved":False,"original_ui_sha256":original_hash,"candidate_ui_sha256":digest(ui),"rootfs_sha256":digest(squash),"rootfs_bytes":squash.stat().st_size,"image_sha256":digest(final),"image_bytes":final.stat().st_size,"verification":json.loads(proof),"boot":boot_proof}
         (out/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
         (out/"PRIVATE-TEST-ONLY.txt").write_text("Duo Lite external expendable SD test only. Keep original SD intact. No physical boot proof, OTA or public distribution. Write raw disk image with verification. Game files not included.\n")
         print("private SD test image:",final,receipt["image_bytes"],receipt["image_sha256"],flush=True)
