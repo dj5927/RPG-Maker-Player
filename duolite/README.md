@@ -177,8 +177,18 @@ applies the pinned PMJS patches and preserves original component notices.
 The initial stage contains 327 files and about 134 MB uncompressed. It is not
 an installable release or a flashable image. The original runtime package
 manifest remains for provenance; downstream manifest records modified files.
-Full third-party license/corresponding-source review and image size checks
-must precede distribution.
+The actual Beta74 OTA SHA-256 was verified:
+`998dfe5406f1c4e85cddcdfe216208f61d8edcf66b49f6ef685455dbfec3f1e4`.
+`qa_target_abi.py` extracted only the firmware userspace libraries and Python
+3.14, then verified PMJS's 317-file native package and both ARM64 frontend
+headless menu resolutions against those exact libraries. The actual firmware
+system image uses LZ4 with 128 KiB blocks; a standalone candidate compressed
+with the same settings is 71,843,840 bytes (~68.5 MiB). Base plus candidate
+estimate is 790,228,992 bytes, leaving about 270 MiB in a 1 GiB slot, before
+the final UI replacement and package composition. No bootable image or
+OTA was made. Full third-party license/corresponding-source review, exact
+Duo firmware build flags, image composition and physical testing must
+precede distribution.
 
 PMJS preparation checks state, asset cache and save directory ancestry and refuses unsafe links or non-directory ancestors. Generated config and plugin adapter are published as one content-addressed generation; interrupted first writes or publication leave prior generations and saves untouched. A regression test verified that a
 linked save root does not write into the linked destination. The save ID is
