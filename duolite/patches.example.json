@@ -1,0 +1,32 @@
+{
+  "schema": 2,
+  "enabled": false,
+  "games": {
+    "example": {
+      "engine": "MV",
+      "enabled": false,
+      "fingerprints": [
+        {
+          "data/System.json": "0000000000000000000000000000000000000000000000000000000000000000",
+          "js/plugins.js": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "patches": [
+        {
+          "id": "example-only",
+          "engine": "MV",
+          "file": "js/plugins/Example.js",
+          "find": "const value = 1;",
+          "replace": "const value = 2;",
+          "expected_matches": 1
+        }
+      ],
+      "duolite": {
+        "fps": 60,
+        "texture_budget": 128,
+        "js_memory": 256,
+        "webgl": true
+      }
+    }
+  }
+}
