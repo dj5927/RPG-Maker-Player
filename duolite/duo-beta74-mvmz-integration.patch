@@ -1,0 +1,353 @@
+--- a/ui/src/rpg_projects.h
++++ b/ui/src/rpg_projects.h
+@@ -12,7 +12,7 @@
+ namespace banana::rpg {
+ namespace fs = std::filesystem;
+ struct Project { std::string rel, entry, engine; bool archive=false; };
+-inline bool isSystem(const std::string& id) { return id=="mkxp" || id=="easyrpg"; }
++inline bool isSystem(const std::string& id) { return id=="mkxp" || id=="easyrpg" || id=="mvmz"; }
+ inline std::string lower(std::string s) {
+     for (auto& c:s) c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+     return s;
+@@ -51,7 +51,57 @@
+     if(ext==".rvdata2" || ext==".rgss3a" || ext==".rvproj2") return 3;
+     return 0;
+ }
+-inline Project inspect(const fs::path& dir,const std::string& id) {
++// Exact, case-insensitive folder lookup; a duplicate or symlink is a refusal.
++inline fs::path uniquePath(const fs::path& root,const fs::path& relative,bool& invalid) {
++    fs::path at=root;
++    for(const auto& part:relative) {
++        std::error_code ec;
++        if(!fs::is_directory(at,ec))return {};
++        fs::path next;
++        for(fs::directory_iterator it(at,fs::directory_options::skip_permission_denied,ec),end;!ec&&it!=end;it.increment(ec)) {
++            if(lower(it->path().filename().string())!=lower(part.string()))continue;
++            std::error_code st;
++            if(!next.empty()||it->is_symlink(st)||st){invalid=true;return {};}
++            next=it->path();
++        }
++        if(ec||next.empty())return {};
++        at=next;
++    }
++    return at;
++}
++inline Project webProject(const fs::path& dir,bool& invalid) {
++    Project p;
++    for(const auto& suffix:{"","www","data/www"}) {
++        auto root=*suffix?uniquePath(dir,suffix,invalid):dir;
++        if(invalid)return {};
++        if(root.empty())continue;
++        auto has=[&](const char* q){
++            auto f=uniquePath(root,q,invalid);std::error_code ec;
++            return !f.empty()&&fs::is_regular_file(f,ec)&&!ec;
++        };
++        auto index=uniquePath(root,"index.html",invalid);
++        std::error_code ec;
++        if(index.empty()||!fs::is_regular_file(index,ec)||ec||!has("data/System.json")||!has("js/plugins.js")){
++            if(invalid)return {};
++            continue;
++        }
++        bool mv=has("js/rpg_core.js"),mz=has("js/rmmz_core.js");
++        if(invalid||(mv&&mz)){invalid=true;return {};}
++        if(!mv&&!mz)continue;
++        if(!p.entry.empty()){invalid=true;return {};}
++        p.entry=index.lexically_relative(dir).generic_string();
++        p.engine=mv?"RPG Maker MV":"RPG Maker MZ";
++    }
++    return p;
++}
++inline bool isWebEntry(const fs::path& entry) {
++    if(lower(entry.filename().string())!="index.html")return false;
++    bool invalid=false;
++    auto project=webProject(entry.parent_path(),invalid);
++    return !invalid&&!project.entry.empty()&&
++        (entry.parent_path()/project.entry).lexically_normal()==entry.lexically_normal();
++}
++inline Project inspect(const fs::path& dir,const std::string& id,bool allowWeb=false) {
+     Project p;
+     std::string ini,json,ldb,lmt,project;
+     std::set<int> types;
+@@ -87,6 +137,11 @@
+         return p;
+     }
+     if(id!="mkxp") return {};
++    if(allowWeb) {
++        bool invalid=false;auto web=webProject(dir,invalid);
++        if(invalid||(!web.entry.empty()&&!types.empty()))return {};
++        if(!web.entry.empty())return web;
++    }
+     if(types.empty() || types.size()!=1 || (explicitType && !types.count(explicitType))) return {};
+     int v=*types.begin();
+     // A project entry is necessary for the standalone launcher. Never manufacture
+@@ -97,7 +152,7 @@
+     return p;
+ }
+ inline void scan(const fs::path& root,const std::string& id,std::vector<Project>& result,
+-                 const std::string& rel="",int depth=0) {
++                 const std::string& rel="",int depth=0,bool allowWeb=false) {
+     if(depth>=3 || std::count(rel.begin(),rel.end(),'/')>=32) return; // one game folder, with up to two grouping directories
+     for(const auto& e:entries(rel.empty()?root:root/fs::path(rel))) {
+         const auto n=e.path().filename().string();
+@@ -109,7 +164,7 @@
+             continue;
+         }
+         if(!directory(e) || ext==".save") continue;
+-        auto p=inspect(e.path(),id);
++        auto p=inspect(e.path(),id,allowWeb);
+         if(!p.entry.empty()) {
+             p.rel=next;
+             p.entry=next+"/"+p.entry;
+@@ -118,7 +173,7 @@
+             // Don't descend into an invalid project/asset folder and mistake
+             // embedded test data for a separate game.
+             auto l=lower(n);
+-            if(l!="data" && l!="graphics" && l!="audio") scan(root,id,result,next,n.size()>1 && n[0]=='_'?0:depth+1);
++            if(l!="data" && l!="graphics" && l!="audio" && (!allowWeb || l!="www")) scan(root,id,result,next,n.size()>1 && n[0]=='_'?0:depth+1,allowWeb);
+         }
+     }
+ }
+--- a/ui/src/library.cpp
++++ b/ui/src/library.cpp
+@@ -7,6 +7,7 @@
+ #include "settings_defaults.h"
+ #include "rom_folders.h"
+ #include "rpg_projects.h"
++#include "duo-mvmz-owner.h"
+ #include "native3ds_projects.h"
+ #include "pinyin_initials.h"
+ #include "playtime.h"
+@@ -930,7 +931,7 @@
+ 				if (rpg::isSystem(def.id))
+ 				{
+ 					std::vector<rpg::Project> found;
+-					rpg::scan(dir, def.id, found);
++					rpg::scan(dir, def.id, found,"",0,detectBoard()=="duolite" && duo_mvmz::qualified());
+ 					for (const auto& p : found) { rels.push_back(p.rel); projects.emplace(p.rel, p); }
+ 				}
+ 				else if (native3ds::isSystem(def.id)) {
+--- a/ui/src/main.cpp
++++ b/ui/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "duo-easyrpg-owner.h"
++#include "duo-mvmz-owner.h"
+ #include "kyuhachirun.h"
+ #include "classic_menu.h"
+ #include "board.h"
+@@ -1682,7 +1683,7 @@
+ 			std::string sys, key;
+ 			cs >> sys;
+ 			std::getline(cs >> std::ws, key);
+-			if (sys != "mkxp" && sys != "easyrpg" && sys!="ports" && sys!="psp" && sys!="dreamcast" && sys!="duckstation" && sys!="saturn") return 2;
++			if (sys != "mkxp" && sys != "easyrpg" && sys!="mvmz" && sys!="ports" && sys!="psp" && sys!="dreamcast" && sys!="duckstation" && sys!="saturn") return 2;
+ 			settings.gameClose();
+ 			settings.companion = nullptr; settings.gameComp = nullptr; settings.link = nullptr;
+ 			settings.gameSystem(sys);
+@@ -4057,8 +4058,8 @@
+ 				pspRelight=false;
+ 			}
+ 		};
+-		const bool nativeRpg=gameSysId=="mkxp" || gameSysId=="easyrpg";
+-        const bool liteEasyRpg=gameSysId=="easyrpg" && banana::detectBoard()=="duolite";
++		const bool nativeRpg=gameSysId=="mkxp" || gameSysId=="easyrpg" || gameSysId=="mvmz";
++        const bool liteRpgOwner=(gameSysId=="easyrpg" || gameSysId=="mvmz") && banana::detectBoard()=="duolite";
+         double easyRpgPauseSentAt=-1;
+         bool easyRpgAckPending=false;
+ 		const bool nativePort=gameSysId=="ports";
+@@ -4089,7 +4090,7 @@
+ 		double nextStatus=0, nextOverlayRefresh=0;
+ 		bool pauseApplied=false, overlayShown=false, volumeShown=false, volumeBottom=false;
+ 		std::unique_ptr<RpgVolume> volume;
+-		if(nativeControl && paint && !liteEasyRpg) volume=std::make_unique<RpgVolume>();
++		if(nativeControl && paint && !liteRpgOwner) volume=std::make_unique<RpgVolume>();
+ 		bool topVolumeFailed=false;
+ 		double nextVolumeFrame=0;
+ 		auto syncRpgPause=[&]() {
+@@ -4117,7 +4118,7 @@
+ 				}
+ 			}
+ 			pauseApplied=pause;
+-            if(liteEasyRpg) {easyRpgPauseSentAt=nowMs();easyRpgAckPending=true;}
++            if(liteRpgOwner) {easyRpgPauseSentAt=nowMs();easyRpgAckPending=true;}
+ 			logf("RPG panel: %s",pause?"pause requested":"resume requested");
+ 		};
+ 		auto pspMenuToNative=[&]() {
+@@ -4178,7 +4179,7 @@
+                 settingsView.gameComputerPanel(view);
+             }
+ 			if(nativeKyuhachi) settingsView.rpgSetTopMenu(false);
+-			if (nativeControl) settingsView.rpgSetTopMenu((nativeRpg || nativeEasy) && !liteEasyRpg && paint && disp.rpgMenuAvailable());
++			if (nativeControl) settingsView.rpgSetTopMenu((nativeRpg || nativeEasy) && !liteRpgOwner && paint && disp.rpgMenuAvailable());
+ 			if (nativePort || nativeEasy) { settingsView.portHotkeyOnly(!paint); if(paint) settingsView.portCover(cover); }
+ 			settingsView.gbaAttach(gbaHost.get());
+ 		}
+@@ -4215,7 +4216,7 @@
+ 			if (w == pid) { reaped = true; if (duoDisplayTrace) duoActualReapAt=nowMs(); break; }
+ 			if (w < 0 && errno != EINTR) break;
+ 			double t = nowMs();
+-            if(liteEasyRpg && easyRpgAckPending) {
++            if(liteRpgOwner && easyRpgAckPending) {
+                 if(duo_easyrpg::acknowledged(pid,pauseApplied)) {
+                     logf("EasyRPG: parent %s acknowledged in %.0f ms",pauseApplied?"pause":"resume",t-easyRpgPauseSentAt);
+                     easyRpgAckPending=false;
+@@ -4733,7 +4734,7 @@
+ 		if (pidFd >= 0) ::close(pidFd);
+ 		if(nativeKyuhachi && paint) disp.rpgMenuClose();
+ 		if (nativeControl) { if(paint) disp.rpgMenuClose(); unlink(pausePath.c_str()); unlink(launchStatusPath.c_str());
+-            if(liteEasyRpg) {unlink((pausePath+".ack").c_str());unlink((pausePath+".ack.new").c_str());}
++            if(liteRpgOwner) {unlink((pausePath+".ack").c_str());unlink((pausePath+".ack.new").c_str());}
+         }
+ 		if(easyVmu) { unlink(vmuPath.c_str()); unlink((vmuPath+".tmp").c_str()); }
+ 		gameNoticeScreen = -1;
+@@ -4809,7 +4810,8 @@
+ 		const std::string gameTitle = pspTool ? (rom == "--xmb" ? "XMB" : "PSP firmware") : lib.gameAt(game).title;
+ 		const std::string gameBox = pspTool ? "" : lib.gameAt(game).box;
+ 		gameRomPath = rom;
+-		gameSysId = sd.id;
++		const bool liteMvmz=sd.id=="mkxp" && banana::detectBoard()=="duolite" && rpg::isWebEntry(rom);
++        gameSysId = liteMvmz?"mvmz":sd.id;
+ 		const auto gameCore=settingsView.gameCoreOverride(sd.id,rom);
+         const bool peelGame=sd.id=="n3ds" && (gameCore=="peel" ||
+             (gameCore.empty() && getConfValue(o.data+"/settings.conf","n3ds_emulator",settingDefault("n3ds_emulator"))=="peel"));
+@@ -4833,7 +4835,7 @@
+             dirty=true;
+             return false;
+         }
+-        const std::string run = nativeKyuhachi ? "/usr/libexec/banana/run-kyuhachi %ROM%" :
++        const std::string run = liteMvmz ? duo_mvmz::route : nativeKyuhachi ? "/usr/libexec/banana/run-kyuhachi %ROM%" :
+             peelGame ? "/usr/libexec/banana/peel-3ds direct %ROM%" :
+             sd.id == "gba" ? gbaRunFor(settingsView, settings, o.data, "/etc/banana/systems.conf", rom, sd.run) : sd.run;
+         const bool nativeGbads=banana::detectBoard()=="duolite" && sd.id=="gba" && DuoGbadsOwner::exactRoute(run);
+@@ -4876,6 +4878,14 @@
+             dirty=true;
+             return false;
+         }
++        if(liteMvmz && (!duo_mvmz::qualified() || run!=duo_mvmz::route ||
++                !disp.duoEasyRpgReady() || !input.hasTouch(1))) {
++            std::lock_guard<std::mutex> l(worker.uiLock);
++            ui->setLibrary(lib.currentShelf(),game);
++            settingsView.popup("RPG Maker MV/MZ","A qualified upper display and lower touch owner are required.");
++            dirty=true;return false;
++        }
++        const bool liteRpgOwner=liteEasyRpg || liteMvmz;
+         const bool nativeNds=banana::detectBoard()=="duolite" && sd.id=="nds";
+         if(nativeNds) {
+             std::ifstream mark("/usr/share/banana/duolite/bananads-native-pilot");
+@@ -4971,7 +4981,7 @@
+ 		};
+ 		bool ra = run.find("run-retroarch") != std::string::npos || run.find("run-ps1") != std::string::npos ||
+ 			run.find("run-bananafront") != std::string::npos ||
+-			run.find("run-rpg") != std::string::npos ||
++			run.find("run-rpg") != std::string::npos || liteMvmz ||
+ 			(run.find("run-pico8") != std::string::npos && (emulatorDefault("pico_engine","auto")=="fake08" || access("/data/roms/pico-8/pico8_64", F_OK) != 0));
+ 		const bool nativeRpg = sd.id == "mkxp" || sd.id == "easyrpg";
+ 		const bool nativeScumm = sd.id == "scummvm" && run.find("run-scummvm") != std::string::npos;
+@@ -5091,26 +5101,26 @@
+             // EasyRPG must never release the display on a missing FIFO:
+             // establish the parent control channel before obtaining its lease.
+             unlink(FIFO);
+-            if(liteEasyRpg || liteKyuhachiTest) {
++            if(liteRpgOwner || liteKyuhachiTest) {
+                 if(mkfifo(FIFO,0600)==0) cmdFd=::open(FIFO,O_RDWR|O_NONBLOCK|O_CLOEXEC);
+                 if(cmdFd>=0) leaseFd=disp.leaseEasyRpg(); // validates the live upper lease before fork
+             } else leaseFd = pspDuoPack ? disp.leaseEasyPspDuo() : disp.lease(gameScreen);
+ 			unlink("/run/banana/retroarch.log");	// (the last game's: the panel must not read it as this one's)
+ 			if (!nativeRpg && !nativePort && !nativeEasy && !nativeScumm && !nativeKyuhachi && !compLink.create()) logf("companion: no shared memory: %s", strerror(errno));
+-			if (!liteEasyRpg && !liteKyuhachiTest && leaseFd >= 0 && mkfifo(FIFO, 0600) == 0) cmdFd = ::open(FIFO, O_RDWR | O_NONBLOCK | O_CLOEXEC);	// (read too: RetroArch never sees an end)
++			if (!liteRpgOwner && !liteKyuhachiTest && leaseFd >= 0 && mkfifo(FIFO, 0600) == 0) cmdFd = ::open(FIFO, O_RDWR | O_NONBLOCK | O_CLOEXEC);	// (read too: RetroArch never sees an end)
+ 			if (leaseFd < 0 || cmdFd < 0)
+ 			{
+ 				logf("game panel: no lease (%d) or command pipe (%d)%s",leaseFd,cmdFd,
+-                    (liteEasyRpg||liteKyuhachiTest)?": refusing native test without dedicated ownership":": the game takes both panels");
++                    (liteRpgOwner||liteKyuhachiTest)?": refusing native test without dedicated ownership":": the game takes both panels");
+ 				if (leaseFd >= 0) ::close(leaseFd);
+ 				if (cmdFd >= 0) ::close(cmdFd);
+ 				leaseFd = cmdFd = -1;
+ 				panel = false;
+ 			}
+-			if (panel && !pspDuoPack && !liteEasyRpg && (nativeRpg || nativePort || nativeEasy) && !disp.prepareRpgMenu(leaseFd))
++			if (panel && !pspDuoPack && !liteRpgOwner && (nativeRpg || nativePort || nativeEasy) && !disp.prepareRpgMenu(leaseFd))
+ 				logf("RPG menu: no suitable leased overlay plane; bottom menu fallback");
+ 		}
+-        if ((liteEasyRpg || liteKyuhachiTest) && !panel) {
++        if ((liteRpgOwner || liteKyuhachiTest) && !panel) {
+             unlink(FIFO);
+             std::lock_guard<std::mutex> l(worker.uiLock);
+             ui->setLibrary(lib.currentShelf(),game);
+@@ -5313,7 +5323,7 @@
+ 		// (#338: the time away from it, the lid shut or asleep, comes off the game's time at its end: bananad's count)
+ 		const double away0 = awayNow();
+ 		int mkxpText[2] = {-1,-1};
+-		if (sd.id=="mkxp" && panel && input.hasTouch(1-gameScreen) &&
++		if (!liteMvmz && sd.id=="mkxp" && panel && input.hasTouch(1-gameScreen) &&
+ 		    socketpair(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, mkxpText)==0)
+ 			mkxpTextWrite=mkxpText[0];
+ 		// What the launcher says (its stdout and its stderr) goes to a file of this game's own, and from there into the
+@@ -5368,6 +5378,10 @@
+                 setenv("BANANA_DUO_EASYRPG_SESSION",identity,1);
+             }
+             else unsetenv("BANANA_DUO_EASYRPG_SESSION");
++            if(liteMvmz) {
++                if(!duo_mvmz::qualified())_exit(126);
++                setenv("BANANA_DUO_MVMZ_SESSION",duo_mvmz::signature,1);
++            } else unsetenv("BANANA_DUO_MVMZ_SESSION");
+             dualFbneo.childEnvironment();
+             unsetenv("BANANA_GBADS_LOWER_FD");unsetenv("BANANA_GBADS_LOWER_GENERATION");
+             if(nativeGbads && !dualGbads.childEnvironment()) _exit(126);
+@@ -5393,11 +5407,11 @@
+ 			if ((nativeRpg && panel) || nativePort || nativeEasy) {
+ 				const std::string pausePath="/run/banana/rpg-pause-"+std::to_string(getpid());
+ 				unlink(pausePath.c_str());
+-                if(liteEasyRpg) {unlink((pausePath+".ack").c_str());unlink((pausePath+".ack.new").c_str());}
++                if(liteRpgOwner) {unlink((pausePath+".ack").c_str());unlink((pausePath+".ack.new").c_str());}
+ 				setenv("BANANA_SA_PAUSE_FILE",pausePath.c_str(),1);
+ 			}
+ 			setenv("BANANA_RA_PROGRESS", PROGRESS, 1);
+-			if (sd.id == "mkxp") {
++			if (!liteMvmz && sd.id == "mkxp") {
+ 				unsetenv("BANANA_MKXP_TEXT_FD");
+ 				if (mkxpText[0]>=0) ::close(mkxpText[0]);
+ 				if (mkxpText[1]>=0 && fcntl(mkxpText[1], F_SETFD, 0)==0)
+@@ -5458,7 +5472,8 @@
+                 execl(DuoGbadsOwner::launcher,DuoGbadsOwner::launcher,rom.c_str(),(char*)nullptr);
+                 _exit(126); // never execute a fallback stock or DRM-master route
+             }
+-            if(liteEasyRpg) execl("/usr/libexec/banana/run-rpg-duolite","run-rpg-duolite","easyrpg",rom.c_str(),(char*)nullptr);
++            if(liteMvmz) execl("/usr/libexec/banana/run-mvmz-duolite","run-mvmz-duolite",rom.c_str(),(char*)nullptr);
++            else if(liteEasyRpg) execl("/usr/libexec/banana/run-rpg-duolite","run-rpg-duolite","easyrpg",rom.c_str(),(char*)nullptr);
+             else execl("/bin/sh", "sh", "-c", cmd.c_str(), (char*)nullptr);
+ 			_exit(127);
+ 		}
+--- a/ui/src/settings_gamepanel.cpp
++++ b/ui/src/settings_gamepanel.cpp
+@@ -2093,7 +2093,8 @@
+ 		if (!gRpgMenu) return;
+ 		if (gRpgConfirm) { if (key==Key::B) gRpgConfirm=0; return; }
+ 		if (key==Key::B) { gRpgMenu=false; return; }
+-		if (key==Key::A) openRunningGameSettings(gTitle,gRomPath,gProjectKey,gSysId,"",true);
++		if (key==Key::A && gSysId=="mvmz") { gRpgMenu=false;gRpgPaused=false;return; }
++        if (key==Key::A) openRunningGameSettings(gTitle,gRomPath,gProjectKey,gSysId,"",true);
+ 	}
+ 	namespace {
+ 		// Actions keep their original IDs; only the five-tile MKXP row is reordered.
+@@ -2158,9 +2159,9 @@
+ 		gamePanelBegin(screen);
+         compactStandaloneHeader(gTitle);
+         box("pc98-row",true,16,COMPACT_LIST_Y,608,31);
+-        textFitCentered("Performance settings",false,18,34,COMPACT_LIST_Y+15.5f,530,p.onPick,true);
++        textFitCentered(gSysId=="mvmz"?"Resume":"Performance settings",false,18,34,COMPACT_LIST_Y+15.5f,530,p.onPick,true);
+         arrow(true,586,COMPACT_LIST_Y+8,p.onPick);
+-        compactStandaloneHelp("Changes apply only to this game.");
++        compactStandaloneHelp(gSysId=="mvmz"?"Resume the current game.":"Changes apply only to this game.");
+ 		gamePanelEnd();
+ 	}
+ 	void Settings::rpgPanelFrame()
+@@ -2183,7 +2184,7 @@
+ 		text(fit(gTitle,true,25,600),true,25,20,12,p.ink);
+ 		const bool port=gSysId=="ports";
+ 		const bool easy=gSysId=="psp" || gSysId=="dreamcast" || gSysId=="duckstation" || gSysId=="saturn";
+-		text(port?"PortMaster":gSysId=="psp"?"EasyPSP / PPSSPP":gSysId=="dreamcast"?"EasyCast / Flycast":gSysId=="saturn"?(gSaYab?"Yabadabadoo":"Sega Saturn"):gSysId=="duckstation"?"DuckStation SA":gSysId=="mkxp"?"mkxp-z SA":"EasyRPG Player SA",false,18,20,48,p.muted);
++		text(port?"PortMaster":gSysId=="psp"?"EasyPSP / PPSSPP":gSysId=="dreamcast"?"EasyCast / Flycast":gSysId=="saturn"?(gSaYab?"Yabadabadoo":"Sega Saturn"):gSysId=="duckstation"?"DuckStation SA":gSysId=="mkxp"?"mkxp-z SA":gSysId=="mvmz"?"RPG Maker MV/MZ SA":"EasyRPG Player SA",false,18,20,48,p.muted);
+ 		auto button = [&](float x,float y,float w,float h,const std::string& label) {
+ 			box("slot",false,x,y,w,h);
+ 			auto l=fit(lang::tr(label),true,19,w-12);

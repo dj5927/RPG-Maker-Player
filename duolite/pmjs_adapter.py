@@ -45,6 +45,22 @@ def source_adapter(game, changes):
 })();
 '''
 
+def runtime_profile(profile):
+    """Use only supported PMJS timing and window options, not Quix budgets."""
+    opts=profile.get("pmjs",{}) if profile.get("enabled") is True else {}
+    if not isinstance(opts,dict) or set(opts)-{"render_hz","window_size","catchup_mode"}:
+        raise player.Refused("invalid PMJS profile settings")
+    # Reuse the existing 30/60 render preference, never alter authored
+    # simulation rate. Quix-only memory/WebGL values are not PMJS options.
+    inherited=player.settings(profile)["fps"]
+    hz=opts.get("render_hz",inherited)
+    window=opts.get("window_size","960x540")
+    catchup=opts.get("catchup_mode","burst")
+    if type(hz) is not int or hz not in (30,60):raise player.Refused("invalid PMJS render_hz")
+    if window not in ("960x540","1280x720","1920x1080"):raise player.Refused("invalid PMJS window_size")
+    if catchup not in ("smooth","burst"):raise player.Refused("invalid PMJS catchup_mode")
+    return {"PMJS_RENDER_HZ":str(hz),"PMJS_WINDOW_SIZE":window,"PMJS_CATCHUP_MODE":catchup,"PMJS_UNCAPPED":"0"}
+
 def checked_directory(path,data):
     if not path.is_relative_to(data) or path == data:
         raise player.Refused("PMJS directory outside data root")
@@ -56,6 +72,7 @@ def checked_directory(path,data):
 
 def prepare(game,data,pmjs,profile):
     if game.native: raise player.Refused("RGSS uses existing MKXP")
+    runtime_profile(profile)
     changes=player.patch_texts(game,profile)
     adapter=source_adapter(game,changes)
     cmd=player.pmjs_plan(game,data,pmjs)

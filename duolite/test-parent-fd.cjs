@@ -7,6 +7,7 @@ const {inheritedLeaseOptions}=require('./pmjs-parent-fd.cjs');
 const plain=inheritedLeaseOptions({A:'1'});
 assert.deepEqual(plain.stdio,['inherit','pipe','pipe','ipc']);
 assert.equal(plain.env.A,'1');
+assert.throws(()=>inheritedLeaseOptions({BANANA_DUO_MVMZ_SESSION:'duolite-mvmz-owner-v1'}),/owner identity/);
 const env={BANANA_TOP:'DSI-1',BANANA_BOTTOM:'DP-1',BANANA_TOP_ROTATION:'270'};
 assert.throws(()=>inheritedLeaseOptions({...env,BANANA_DRM_LEASE_FD:'2'}),/invalid/);
 assert.throws(()=>inheritedLeaseOptions({...env,BANANA_DRM_LEASE_FD:'4;echo hello'}),/identity/);

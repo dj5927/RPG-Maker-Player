@@ -101,8 +101,15 @@ class Game:
         return result
 
 def detect(entry):
-    entry = Path(entry).resolve(strict=True)
+    entry = Path(entry)
+    if entry.is_symlink(): raise Refused("unsafe project entry")
+    entry=entry.resolve(strict=True)
     base = entry if entry.is_dir() else entry.parent
+    # A library entry may point directly to the nested web index. Keep the
+    # original wrapper for its user-provided per-game compatibility manifest.
+    project_base=base
+    if entry.name.casefold()=="index.html" and base.name.casefold()=="www":
+        project_base=base.parent.parent if base.parent.name.casefold()=="data" else base.parent
     # An explicit index.html selects that webroot; a launcher-selected Game.ini
     # or RPG Maker project file selects its parent, never an arbitrary executable.
     webroots = [base]
@@ -115,7 +122,7 @@ def detect(entry):
         index = file_at(root, "index.html")
         if not index or not file_at(root, "data/System.json") or not file_at(root, "js/plugins.js"): continue
         for engine, marker in (("MV","js/rpg_core.js"),("MZ","js/rmmz_core.js")):
-            if file_at(root,marker): hits.append(Game(engine,base,index,root))
+            if file_at(root,marker): hits.append(Game(engine,project_base,index,root))
     ini = file_at(base,"Game.ini")
     cfg = file_at(base,"mkxp.json")
     project = [p for p in base.iterdir() if p.is_file() and not p.is_symlink() and p.suffix.casefold() in MARKERS]
@@ -384,7 +391,7 @@ def pmjs_plan(game,data,pmjs):
 
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode",choices=("inspect","qa-dummy","rgss-route","pmjs-plan","pmjs-prepare"))
+    ap.add_argument("mode",choices=("inspect","qa-dummy","rgss-route","pmjs-plan","pmjs-prepare","pmjs-run-owner"))
     ap.add_argument("entry",type=Path)
     ap.add_argument("--data",type=Path,required=True)
     ap.add_argument("--registry",type=Path)
@@ -401,14 +408,28 @@ def main(argv=None):
             manifest=file_at(game.root,"rpgmp-patches.json")
         if args.mode=="inspect":
             print(json.dumps(inspect(game,data,registry,manifest),ensure_ascii=False,indent=2));return 0
-        if args.mode in ("pmjs-plan","pmjs-prepare"):
+        if args.mode in ("pmjs-plan","pmjs-prepare","pmjs-run-owner"):
             binary=args.pmjs or Path("/usr/lib/banana/rpg/pmjs/bin/pmjs")
-            if args.mode=="pmjs-prepare":
+            if args.mode in ("pmjs-prepare","pmjs-run-owner"):
+                if args.mode=="pmjs-run-owner":
+                    from pmjs_owner import require_owner
+                    require_owner(game,data,binary)
                 from pmjs_adapter import prepare
                 _,profile=select_profile(game,registry,manifest)
                 command=prepare(game,data,binary,profile)
             else:
                 command=pmjs_plan(game,data,binary)
+            if args.mode=="pmjs-run-owner":
+                # Shader/cache writes belong to the private game state rather
+                # than the read-only root. Refuse links in the generated cache.
+                from pmjs_adapter import checked_directory, runtime_profile
+                cache=checked_directory(Path(command[command.index("--state")+1])/"shader-cache",data)
+                cache.mkdir(parents=True,exist_ok=True)
+                os.environ.update(runtime_profile(profile))
+                os.environ["MESA_SHADER_CACHE_DIR"]=str(cache)
+                os.environ["XDG_CACHE_HOME"]=str(cache)
+                # exec keeps the exact same PID used by the parent's marker.
+                os.execv(str(binary),command)
             print(json.dumps(command,ensure_ascii=False));return 0
         if args.mode=="rgss-route":
             if not game.native: raise Refused("MV/MZ require native JS runtime")

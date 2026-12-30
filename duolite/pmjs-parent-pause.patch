@@ -1,0 +1,200 @@
+--- a/js/pmjs-web/scheduler.js
++++ b/js/pmjs-web/scheduler.js
+@@ -12,6 +12,7 @@
+   var nextId = 1;
+   var tasks = [], head = 0, continuations = [];
+   var scheduled = null, stopped = false, rendering = false, frame = null;
++  var parentPaused = false, parentPausedAt = 0;
+   var clock = performance.now.bind(performance);
+   var frameTasks = 0, frameStartedAt = 0, idleWaiters = [];
+   var stopListeners = new Set();
+@@ -132,7 +133,7 @@
+     return guestEmitter;
+   }
+   function wake() {
+-    if (!stopped && scheduled === null) scheduled = host.setImmediate(step);
++    if (!stopped && !parentPaused && scheduled === null) scheduled = host.setImmediate(step);
+   }
+   function discard(options) {
+     if (!options.discard) return;
+@@ -188,7 +189,7 @@
+   }
+   function step() {
+     scheduled = null;
+-    if (stopped) return;
++    if (stopped || parentPaused) return;
+     // Bound resource admission across host turns without losing Promise checkpoints.
+     if (!rendering && frame && (head === tasks.length || frameTasks >= 64 ||
+       (frameTasks > 0 && clock() - frameStartedAt >= 4))) {
+@@ -236,13 +237,33 @@
+     // Return to Node even when the last callback only queues Promise work.
+     wake();
+   }
++  function setParentPaused(value) {
++    if (stopped || value === parentPaused) return;
++    if (value && (rendering || frame)) throw new Error('pause must be applied at a frame boundary');
++    parentPaused = value;
++    if (value) {
++      parentPausedAt = performance.now();
++      if (scheduled !== null) host.clearImmediate(scheduled);
++      if (timerWake !== null) host.clearTimeout(timerWake);
++      scheduled = timerWake = null;
++    } else {
++      var elapsed = Math.max(0, performance.now() - parentPausedAt);
++      timers.forEach(function(timer) { timer.deadline += elapsed; });
++      armTimers(); wake();
++    }
++  }
+   PMJS.tasks = {
++    setParentPaused: setParentPaused,
+     enqueue: enqueue,
+     nextTick: function(callback, args) {
+       if (typeof callback !== 'function') throw new TypeError('nextTick callback must be a function');
+       if (stopped) return false;
+       hostNextTick(function() {
+         if (stopped) return;
++        if (parentPaused) {
++          enqueue(function() { runGuest('node', callback, undefined, args); }, { errorMode: 'uncaught' });
++          return;
++        }
+         runningTask = true;
+         try { runGuest('node', callback, undefined, args); }
+         catch (error) {
+@@ -286,7 +307,7 @@
+   function armTimers() {
+     if (timerWake !== null) host.clearTimeout(timerWake);
+     timerWake = null;
+-    if (stopped) return;
++    if (stopped || parentPaused) return;
+     var deadline = Infinity;
+     timers.forEach(function(timer) {
+       if (!timer.queued) deadline = Math.min(deadline, timer.deadline);
+@@ -296,6 +317,7 @@
+   }
+   function queueDueTimers() {
+     timerWake = null;
++    if (stopped || parentPaused) return;
+     var now = performance.now(), due = [];
+     timers.forEach(function(timer) {
+       if (!timer.queued && timer.deadline <= now) due.push(timer);
+@@ -326,7 +348,7 @@
+     delay = Math.max(interval ? 1 : 0, Number(delay) || 0);
+     if (!stopped) {
+       timers.set(id, { id: id, callback: callback, args: args,
+-        deadline: performance.now() + delay, interval: interval ? delay : 0, queued: false });
++        deadline: (parentPaused ? parentPausedAt : performance.now()) + delay, interval: interval ? delay : 0, queued: false });
+       armTimers();
+     }
+     return id;
+--- a/runner/game-loop.cjs
++++ b/runner/game-loop.cjs
+@@ -3,6 +3,7 @@
+ const { performance } = require('node:perf_hooks');
+ const hostTimers = require('node:timers');
+ const { createInputFilter } = require('./settings.cjs');
++const { createParentSession } = require('./duolite-parent-session.cjs');
+ const { createFpsCounter } = require('./diagnostics/fps-counter.cjs');
+ const { setImmediate: hostSetImmediate, setTimeout: hostSetTimeout } = hostTimers;
+ 
+@@ -17,7 +18,7 @@
+ function createGameLoop({ native, timing, settings, dispatcher, preparationLifecycle,
+   diagnostics, memoryReclaimer, setRenderLimit, invalidations }) {
+   let finishSession, cancelFrameSchedule, fpsCounter;
+-  let startupError;
++  let startupError, parentSession;
+   if (globalThis.__pmjsStartup) globalThis.__pmjsStartup.then(preparationLifecycle.complete).catch(error => { startupError = error; });
+   else preparationLifecycle.complete();
+ 
+@@ -30,6 +31,8 @@
+     fpsCounter = createFpsCounter(native);
+     let diagnosticsFrameIndex = 0;
+     const filterInput = createInputFilter();
++    parentSession = createParentSession(dispatcher);
++    let parentCaptured=false, parentPausedAt=0, parentTimeOffset=0;
+     return new Promise((resolve, reject) => {
+       finishSession = resolve;
+       native.runtime.scheduling.onFatal = reject;
+@@ -54,6 +57,31 @@
+           if (startupError) throw startupError;
+           invalidations.flush();
+           if (!native.pollEvents()) { invalidations.flush(true); resolve(); return; }
++          if (parentSession) {
++            const commands = parentSession.commands();
++            if(commands.includes('QUIT')) { invalidations.flush(true); resolve(); return; }
++            if(commands.includes('RESET') && native.runtime.reload()) return;
++            if(parentSession.poll()) {
++              const neutral = filterInput(native.input.snapshot(), true);
++              native.input.consumePressed();
++              if(!parentCaptured) {
++                parentPausedAt=performance.now();
++                if(typeof globalThis.__pmjsReceiveInput === 'function')globalThis.__pmjsReceiveInput(neutral);
++              }
++              parentCaptured=true;
++              parentSession.captured();
++              // Keep native events and host heartbeat alive, without a guest logic or render tick.
++              deadline = timing.uncapped ? 0 : native.runtime.monotonicNow() + timing.renderPeriod;
++              immediateFrame=false;
++              frameHandle=hostSetTimeout(tick, 20);
++              return;
++            }
++            if(parentCaptured) {
++              parentCaptured=false;
++              parentTimeOffset+=Math.max(0,performance.now()-parentPausedAt);
++              deadline=timing.uncapped?0:native.runtime.monotonicNow()+timing.renderPeriod;
++            }
++          }
+           let windowState;
+           if (typeof globalThis.__pmjsUpdateWindowState === 'function') {
+             windowState = native.runtime.windowState();
+@@ -68,6 +96,7 @@
+             previousFullscreen = windowState && windowState.fullscreen;
+           }
+           const now = performance.now();
++          const guestNow = now - parentTimeOffset;
+           const input = native.input.snapshot();
+           const captured = settings.update(input);
+           if (setRenderLimit(settings.frameRate()))
+@@ -77,14 +106,15 @@
+             globalThis.__pmjsReceiveInput(filterInput(input, captured));
+           const frame = () => {
+             native.beginFrame();
+-            return Promise.resolve(globalThis.__pmjsTick(now)).then(() => {
++            return Promise.resolve(globalThis.__pmjsTick(guestNow)).then(() => {
+               if (dispatcher && dispatcher.stopped) return;
+-              globalThis.__pmjsRender(now);
++              globalThis.__pmjsRender(guestNow);
+               if (settings.isOpen()) settings.draw();
+               else if (settings.isVisible()) settings.hide();
+               native.renderFrame();
+               if (globalThis.__pmjsAfterPresent) globalThis.__pmjsAfterPresent();
+               native.swapFrame();
++              parentSession?.presented();
+               fpsCounter.frame(settings.fpsCounter(), native.runtime.monotonicNow());
+               invalidations.flush();
+             });
+@@ -118,7 +148,7 @@
+     start,
+     finish() { finishSession?.(); },
+     disposeCounter() { fpsCounter?.dispose(); },
+-    cancel() { cancelFrameSchedule?.(); }
++    cancel() { cancelFrameSchedule?.(); parentSession?.close(); }
+   };
+ }
+ 
+--- a/js/pmjs-mv/main-loop.js
++++ b/js/pmjs-mv/main-loop.js
+@@ -2,12 +2,12 @@
+ 
+ (function() {
+   var screenRenderId;
+-  function afterServices() {
++  function afterServices(now) {
+     if (typeof SceneManager !== 'undefined' &&
+         SceneManager.ticker &&
+         SceneManager.ticker._pmjsHostDriven &&
+         typeof SceneManager.ticker.update === 'function') {
+-      PMJS.tasks.runGuest('browser', SceneManager.ticker.update, SceneManager.ticker, [performance.now()]);
++      PMJS.tasks.runGuest('browser', SceneManager.ticker.update, SceneManager.ticker, [now]);
+     }
+   }
+ 

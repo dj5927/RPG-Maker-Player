@@ -7,6 +7,15 @@ function inheritedLeaseOptions(environment, fstat = fs.fstatSync) {
   const stdio = ['inherit', 'pipe', 'pipe', 'ipc'];
   const env = {...environment};
   const raw = env.BANANA_DRM_LEASE_FD;
+  const managed = env.BANANA_DUO_MVMZ_SESSION !== undefined;
+  if (managed) {
+    if (env.BANANA_DUO_MVMZ_SESSION !== 'duolite-mvmz-owner-v1' ||
+        process.getuid?.() !== 0 ||
+        env.BANANA_SA_PAUSE_FILE !== '/run/banana/rpg-pause-'+process.pid ||
+        env.BANANA_RA_CMD !== '/run/banana/retroarch.cmd' || !raw)
+      throw new Error('MVMZ supervisor owner identity mismatch');
+    env.BANANA_MVMZ_PARENT_PID = String(process.pid);
+  }
   if (raw === undefined || raw === '') return {stdio, env};
 
   // Only the already-qualified upper-panel route can pass its lease down.

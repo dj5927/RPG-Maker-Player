@@ -26,6 +26,11 @@
         "texture_budget": 128,
         "js_memory": 256,
         "webgl": true
+      },
+      "pmjs": {
+        "render_hz": 60,
+        "window_size": "960x540",
+        "catchup_mode": "burst"
       }
     }
   }

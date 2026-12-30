@@ -1,0 +1,32 @@
+#!/bin/sh
+# Candidate launcher. Requires the native parent and actual qualification;
+# no qualification file is created or installed by this repository.
+set -eu
+[ "$#" -eq 1 ] || exit 2
+case "$1" in *[iI][nN][dD][eE][xX].[hH][tT][mM][lL]) ;; *) exit 2;; esac
+[ "$(cat /etc/banana/board 2>/dev/null)" = duolite ] &&
+[ "$(cat /etc/banana/update-family 2>/dev/null)" = duolite-rgds-v1 ] &&
+[ "${BANANA_DUO_MVMZ_SESSION:-}" = duolite-mvmz-owner-v1 ] &&
+[ "$(cat /etc/banana/duolite-mvmz-owner-qualified 2>/dev/null)" = duolite-mvmz-owner-v1 ] &&
+[ "${BANANA_SA_PAUSE_FILE:-}" = "/run/banana/rpg-pause-$$" ] || {
+    echo 'MV/MZ: qualified Duo Lite parent session required' >&2; exit 3;
+}
+. /usr/libexec/banana/duolite-launch-hardware
+duo_top_lease &&
+[ "${BANANA_RA_CMD:-}" = /run/banana/retroarch.cmd ] &&
+[ "${BANANA_TOUCH_TOP:-}" = 4a88000.i2c ] && [ "${BANANA_TOUCH:-}" = 4c80000.i2c ] || exit 4
+unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH DISPLAY WAYLAND_DISPLAY SDL_KMSDRM_FIRST
+BANANAFRONT_DUOLITE_PORTRAIT=1 /usr/bin/bananafront --duo-display-probe >&2 || exit 4
+. /usr/libexec/banana/emulator-defaults
+SDL_GAMECONTROLLERCONFIG_FILE=/usr/share/banana/portmaster/gamecontrollerdb-duolite.txt
+if [ "$(BANANA_FACE_SETTINGS=/data/banana/settings.conf face_layout)" = xbox ]; then
+    SDL_GAMECONTROLLERCONFIG_FILE=/usr/share/banana/portmaster/gamecontrollerdb-duolite-xbox.txt
+fi
+unset SDL_GAMECONTROLLERCONFIG
+export SDL_GAMECONTROLLERCONFIG_FILE
+# Match the firmware SDL offscreen GLES lease path. 960x540 reduces initial
+# readback traffic; the existing SDL patch scales/rotates to the upper panel.
+export SDL_VIDEODRIVER=offscreen SDL_BANANA_PANELS=top SDL_BANANA_TOP=DSI-1 SDL_BANANA_READBACK=1
+export SDL_AUDIODRIVER=alsa PMJS_WINDOW_SIZE=960x540 PMJS_EXIT_HOTKEY=none
+# Keep PID unchanged through shell, Python and the PMJS supervisor.
+exec /usr/bin/python3 /usr/lib/banana/rpg/duolite/player.py pmjs-run-owner "$1" --data /data

@@ -91,7 +91,7 @@ PMJS initial baseline disables optional offline asset preparation, so it
 does not impose a heavy first-launch preparation pass before measurements.
 Quix supports optional bounded FPS, texture budget, memory and WebGL settings.
 Do not assume those are equivalent PMJS settings. The runtime choice stays
-per-game, not a global downgrade.
+per-game, not a global downgrade. PMJS profiles can set a 30/60 Hz render cap, 960x540 / 1280x720 / 1920x1080 drawable, and burst/smooth catch-up; authored simulation rate remains unchanged. Existing PMJS saved settings retain their normal precedence over the render default. Quix-only memory/texture/WebGL choices are not treated as PMJS equivalents.
 
 ## Tests and runtime pins
 
@@ -108,7 +108,7 @@ to inspect ELF dependencies and execute actual ARM64 release components;
 `qa_rgss.py` tests the existing shared preload with local Ruby versions.
 Host/ARM64 dummy tests are not physical frame-rate measurements.
 
-Recorded verification: 11 Python unit tests; 27 RGSS profile cases across
+Recorded verification: 13 Python unit tests; 27 RGSS profile cases across
 Ruby 1.8.7, 1.9.3 and 3.2.3 (3.1 still pending); PMJS ARM64 package
 inventory/native-addon self-test (317 files); two actual Quix ARM64 synthetic
 MV/MZ boots, profile enable/disable and localStorage reopen; actual PMJS
@@ -133,10 +133,52 @@ actual ARM64 Node verified descriptor transfer to a harmless child using
 /dev/null, and rejects that non-DRM descriptor in normal operation. No real
 DRM lease was used in QA.
 
-The native SDL rendering/rotation path, F-menu pause/resume and audio
-ownership still require end-to-end validation; suspending the entire worker
-would interfere with its supervisor heartbeat, so do not treat SIGSTOP as a
-qualified menu implementation. The shipped firmware remains unchanged.
+The second development checkpoint adds a source-level native owner candidate:
+- `pmjs-parent-pause.patch` freezes the scheduler at a frame boundary,
+  preserves timer deadlines and game tick time, drains input while paused, and
+  leaves host events/heartbeat running. `pmjs-parent-session.cjs` uses the
+  existing per-parent PID marker and command FIFO protocol; pause is
+  acknowledged after input capture and resume after the next swap.
+- PMJS's actual native audio context suspend/resume preserves playback position.
+  ARM64 QA with SDL dummy audio measured the same audio position before/after
+  250ms pause and advancement after resume. This does not test device speakers.
+- Actual ARM64 PMJS offscreen GLES 3.2 rendered-pixel and Skia text backend
+  self-test passed under Mesa llvmpipe on the QA host. Actual GPU throughput,
+  upper rotation and physical controller input remain device tests.
+- `duo-beta74-mvmz-integration.patch` is against
+  `98f38dfe0f1865b02bdfa931cde0840890f9b14f`. It keeps the existing MKXP
+  game shelf and scans MV/MZ by content, including nested www and data/www.
+  Both new engines use the native parent-owned upper lease/lower menu; their
+  runtime system ID is distinct so MKXP's keyboard and quit marker are not used.
+  Existing RGSS/EasyRPG behavior is unchanged. The candidate F menu can resume,
+  pause, restart and quit through the shared native dashboard; detailed MV/MZ
+  performance options are not exposed until their own settings are wired.
+- The existing patched SDL2 offscreen GLES path uses the upper DSI-1 lease
+  and software pre-rotation/readback on Duo Lite. The candidate launcher
+  selects 960x540 drawable to reduce initial GL readback from about 8 MiB
+  to 2 MiB per frame; the physical 1080x1920 scanout size is unchanged.
+  This is a test baseline, not a measured FPS improvement or a zero-copy path.
+  PMJS dynamically links firmware SDL2/EGL/GLES rather than shipping substitutes.
+- The native launch route requires the actual qualified immutable parent and
+  runtime. No qualification marker is generated here; a separate local test
+  image and device-owner qualification are required before enabling it.
+  No firmware, public release or OTA is changed.
+
+`qa_pmjs_owner.py` tests real ARM64 graphics, scheduler/FIFO state, synthetic
+held-button release, actual patched frame loop, and native audio position.
+`qa_duo_ui.py` applies the exact frontend diff and compiles its actual scanner
+against synthetic XP/MV/MZ projects, Korean paths and ambiguous files.
+All three modified frontend C++ translation units passed host syntax checking, and the complete Beta74 host frontend linked successfully with make -j2 host.
+This does not certify the ARM64 firmware UI or real device.
+
+`stage_pmjs.py .duolite-qa/stage-new` creates a new **local, unqualified**
+root tree and inventory, verifies the upstream archive and aggregate payload,
+applies the pinned PMJS patches and preserves original component notices.
+The initial stage contains 327 files and about 134 MB uncompressed. It is not
+an installable release or a flashable image. The original runtime package
+manifest remains for provenance; downstream manifest records modified files.
+Full third-party license/corresponding-source review and image size checks
+must precede distribution.
 
 PMJS preparation checks both the state and save directory ancestry and refuses
 unsafe links or non-directory ancestors. A regression test verified that a
@@ -148,15 +190,16 @@ is needed for moved games and format changes.
 
 ## Required before shipping
 
-1. Integrate native renderer with the parent-owned Duo Lite display lease,
-   upper portrait panel transform and lower menu. Compare the existing
-   EasyRPG native owner contract; do not run unrestricted KMS or alter
-   DRM, bootloader, GPU permissions, kernel or existing menu state.
+1. Compose the candidate against a compatible Duo Lite source revision and
+   verify complete UI link and actual parent-owned display/rotation. The
+   candidate patch targets Beta74, not a live branch. Do not run unrestricted
+   KMS or alter DRM, bootloader, GPU permissions or kernel.
 2. Use the actual packaged Duo Lite SDL2/Mesa/ALSA build. Validate
    upper/lower display, pause/resume, F menu, exit, audio and input before
    advertising support. Keep separate RGSS/MV/MZ logging and failure reports.
-3. Add library scanner entry and compact global/per-game settings in
-   Banana's existing style; select MV/MZ via content, not Game.exe.
+3. Verify the integrated scanner in a real frontend build; add compact
+   MV/MZ global/per-game settings in Banana's existing style. The candidate
+   scanner already selects MV/MZ by web project content, not Game.exe.
 4. Test actual legitimately supplied RPG Maker games, Korean paths,
    MV 1.6.x/MZ Pixi versions, save/reopen/rollback, script-heavy and
    graphics-heavy titles. Keep per-backend saves separated until their

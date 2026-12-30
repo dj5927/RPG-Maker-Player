@@ -42,6 +42,7 @@ class PlayerTests(unittest.TestCase):
             root=self.root/("case"+str(len(list(self.root.iterdir())))); w=web(root/sub,engine)
             self.assertEqual(p.detect(root).engine,engine)
             self.assertEqual(p.detect(w/"index.html").webroot,w)
+            self.assertEqual(p.detect(w/"index.html").root,root)
             self.assertEqual(p.game_id(p.detect(root),self.root),p.game_id(p.detect(w/"index.html"),self.root))
     def test_safe_detection(self):
         r=web(self.root/"one")
@@ -144,6 +145,23 @@ class PlayerTests(unittest.TestCase):
         with self.assertRaises(p.Refused):
             prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":False})
         self.assertEqual(list(outside.iterdir()),[])
+    def test_pmjs_per_game_runtime(self):
+        from pmjs_adapter import runtime_profile
+        self.assertEqual(runtime_profile({})["PMJS_RENDER_HZ"],"60")
+        self.assertEqual(runtime_profile({"enabled":True,"duolite":{"fps":30}})["PMJS_RENDER_HZ"],"30")
+        self.assertEqual(runtime_profile({"enabled":True,"pmjs":{"window_size":"1280x720"}})["PMJS_WINDOW_SIZE"],"1280x720")
+        with self.assertRaises(p.Refused):runtime_profile({"enabled":True,"pmjs":{"render_hz":0}})
+        with self.assertRaises(p.Refused):runtime_profile({"enabled":True,"pmjs":{"logic_hz":30}})
+    def test_owner_environment(self):
+        from pmjs_owner import exact_environment
+        env={"BANANA_DUO_MVMZ_SESSION":"duolite-mvmz-owner-v1","BANANA_SA_PAUSE_FILE":"/run/banana/rpg-pause-123",
+            "BANANA_RA_CMD":"/run/banana/retroarch.cmd","BANANA_TOP":"DSI-1","BANANA_BOTTOM":"DP-1",
+            "BANANA_TOP_ROTATION":"270","BANANA_TOUCH_TOP":"4a88000.i2c","BANANA_TOUCH":"4c80000.i2c",
+            "SDL_VIDEODRIVER":"offscreen","SDL_BANANA_PANELS":"top","SDL_BANANA_TOP":"DSI-1","BANANA_DRM_LEASE_FD":"4"}
+        self.assertEqual(exact_environment(env,123),4)
+        with self.assertRaises(p.Refused):exact_environment(env,124)
+        with self.assertRaises(p.Refused):exact_environment(env|{"SDL_VIDEODRIVER":"kmsdrm"},123)
+        with self.assertRaises(p.Refused):exact_environment(env|{"BANANA_DRM_LEASE_FD":"2"},123)
     def test_json_duplicate(self):
         f=put(self.root,"bad.json",'{"schema":2,"schema":1}')
         with self.assertRaises(p.Refused):p.load_json(f)
