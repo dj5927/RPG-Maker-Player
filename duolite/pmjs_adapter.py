@@ -3,7 +3,10 @@
 Generated files contain only local, user-provided plugin source and are never
 included in this repository or firmware distribution.
 """
+import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import player
 
@@ -86,21 +89,53 @@ def prepare(game,data,pmjs,profile):
     state.mkdir(parents=True,exist_ok=True)
     save.mkdir(parents=True,exist_ok=True)
     checked_directory(save,data)
-    config=state/"duolite-config.json"
-    script=state/"duolite-profile.js"
-    receipt=state/"duolite-managed.json"
-    if receipt.is_symlink(): raise player.Refused("unsafe PMJS receipt")
-    prior=player.load_json(receipt) if receipt.is_file() else {}
-    if not isinstance(prior,dict): raise player.Refused("invalid PMJS receipt")
-    for p in (config,script):
-        if p.is_symlink(): raise player.Refused("unsafe generated profile path")
-        if p.exists() and (not p.is_file() or prior.get(p.name)!=player.sha(p)):
-            raise player.Refused("user-modified or unowned PMJS config: "+p.name)
-    # Disable optional offline asset preparation only for the initial
-    # qualification baseline. Benchmark its real cost/benefit later.
-    player.atomic_text(config,json.dumps({"assetPreparation":{"enabled":False}},indent=2)+"\n")
-    # Always pass an adapter even when empty: the PMJS CLI otherwise reuses
-    # previously prepared adapters when no explicit --patch is supplied.
-    player.atomic_text(script,adapter)
-    player.atomic_text(receipt,json.dumps({p.name:player.sha(p) for p in (config,script)},indent=2)+"\n")
-    return cmd+["--config",str(config),"--patch",str(script)]
+    # Older prototype generations were loose files. Preserve them and refuse
+    # to silently ignore a user modification before moving to atomic generations.
+    legacy_receipt=state/"duolite-managed.json"
+    if legacy_receipt.is_symlink():raise player.Refused("unsafe PMJS legacy receipt")
+    prior=player.load_json(legacy_receipt) if legacy_receipt.is_file() else {}
+    if not isinstance(prior,dict):raise player.Refused("invalid PMJS legacy receipt")
+    for name in ("duolite-config.json","duolite-profile.js"):
+        p=state/name
+        if p.is_symlink() or (p.exists() and (not p.is_file() or prior.get(name)!=player.sha(p))):
+            raise player.Refused("user-modified or unowned PMJS config: "+name)
+    config_text=json.dumps({"assetPreparation":{"enabled":False}},indent=2)+"\n"
+    texts={"duolite-config.json":config_text,"duolite-profile.js":adapter}
+    expected={name:hashlib.sha256(value.encode("utf8")).hexdigest() for name,value in texts.items()}
+    identity=hashlib.sha256(json.dumps(expected,sort_keys=True).encode()).hexdigest()
+    generations=checked_directory(state/"duolite-generations",data)
+    generations.mkdir(exist_ok=True)
+    pointer=state/"duolite-generation.json"
+    def verify(generation):
+        if not isinstance(generation,str) or not player.SHA.fullmatch(generation):
+            raise player.Refused("invalid PMJS generation identity")
+        folder=checked_directory(generations/generation,data)
+        receipt=folder/"receipt.json"
+        if receipt.is_symlink() or not receipt.is_file():raise player.Refused("unowned PMJS generation")
+        actual=player.load_json(receipt)
+        if not isinstance(actual,dict) or set(actual)!=set(texts) or hashlib.sha256(json.dumps(actual,sort_keys=True).encode()).hexdigest()!=generation:
+            raise player.Refused("invalid PMJS generation receipt")
+        for name,digest in actual.items():
+            p=folder/name
+            if p.is_symlink() or not p.is_file() or player.sha(p)!=digest:
+                raise player.Refused("user-modified or unowned PMJS config: "+name)
+        return folder
+    if pointer.is_symlink():raise player.Refused("unsafe PMJS generation pointer")
+    if pointer.exists():
+        current=player.load_json(pointer)
+        if not isinstance(current,dict) or set(current)!={"generation"}:raise player.Refused("invalid PMJS generation pointer")
+        verify(current["generation"])
+    final=checked_directory(generations/identity,data)
+    if not final.exists():
+        # A crash before rename leaves only a private incomplete pending folder.
+        # A crash after rename but before pointer publication leaves a complete,
+        # independently verifiable generation. No old files or saves are changed.
+        pending=Path(tempfile.mkdtemp(prefix=".pending-",dir=generations))
+        for name,value in texts.items():player.atomic_text(pending/name,value)
+        player.atomic_text(pending/"receipt.json",json.dumps(expected,sort_keys=True)+"\n")
+        try:os.rename(pending,final)
+        except OSError:
+            if not final.exists():raise
+    final=verify(identity)
+    player.atomic_text(pointer,json.dumps({"generation":identity})+"\n")
+    return cmd+["--config",str(final/"duolite-config.json"),"--patch",str(final/"duolite-profile.js")]

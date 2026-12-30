@@ -127,13 +127,46 @@ class PlayerTests(unittest.TestCase):
         self.assertIn("value=2",adapter.read_text())
         self.assertIn(b"value=1",(g.webroot/"js/plugins/Example.js").read_bytes())
         cmd2=prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":False})
-        self.assertEqual(cmd,cmd2)
+        self.assertEqual(cmd[:cmd.index("--config")],cmd2[:cmd2.index("--config")])
+        adapter=Path(cmd2[cmd2.index("--patch")+1])
         self.assertIn('var rows = []',adapter.read_text())
         original=adapter.read_text();adapter.write_text("user edit")
         with self.assertRaises(p.Refused):prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":False})
         adapter.write_text(original,encoding="utf8",newline="")
         rule["file"]="js/main.js";rule["find"]="test = 1"
         with self.assertRaises(p.Refused):prepare(g,self.root,Path("/native/bin/pmjs"),{"enabled":True,"patches":[rule]})
+    def test_pmjs_interrupted_first_prepare(self):
+        from pmjs_adapter import prepare
+        g=p.detect(web(self.root/"first"))
+        binary=Path("/native/bin/pmjs")
+        original=p.atomic_text
+        def interrupt(path,text):
+            if path.name=="duolite-profile.js":raise OSError("simulated interruption during generation")
+            original(path,text)
+        with patch("player.atomic_text",side_effect=interrupt):
+            with self.assertRaises(OSError):prepare(g,self.root,binary,{"enabled":False})
+        cmd=prepare(g,self.root,binary,{"enabled":False})
+        self.assertIn("var rows = []",Path(cmd[cmd.index("--patch")+1]).read_text())
+    def test_pmjs_interrupted_generation(self):
+        from pmjs_adapter import prepare
+        g=p.detect(web(self.root/"fault"))
+        binary=Path("/native/bin/pmjs")
+        good=prepare(g,self.root,binary,{"enabled":False})
+        state=Path(good[good.index("--state")+1])
+        save=Path(good[good.index("--save-root")+1]);put(save,"save.dat","preserve")
+        before=(state/"duolite-generation.json").read_bytes()
+        profile={"enabled":True,"patches":[{"id":"a","engine":"MV","file":"js/plugins/Example.js","find":"value=1","replace":"value=2"}]}
+        original=p.atomic_text
+        def interrupt(path,text):
+            if path.name=="duolite-generation.json":raise OSError("simulated interrupted publication")
+            original(path,text)
+        with patch("player.atomic_text",side_effect=interrupt):
+            with self.assertRaises(OSError):prepare(g,self.root,binary,profile)
+        self.assertEqual((state/"duolite-generation.json").read_bytes(),before)
+        self.assertEqual((save/"save.dat").read_text(),"preserve")
+        recovered=prepare(g,self.root,binary,profile)
+        self.assertIn("value=2",Path(recovered[recovered.index("--patch")+1]).read_text())
+        self.assertNotEqual((state/"duolite-generation.json").read_bytes(),before)
     def test_pmjs_save_directory_guard(self):
         from pmjs_adapter import prepare
         g=p.detect(web(self.root/"saveguard"))

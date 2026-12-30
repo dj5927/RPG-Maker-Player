@@ -108,7 +108,7 @@ to inspect ELF dependencies and execute actual ARM64 release components;
 `qa_rgss.py` tests the existing shared preload with local Ruby versions.
 Host/ARM64 dummy tests are not physical frame-rate measurements.
 
-Recorded verification: 13 Python unit tests; 27 RGSS profile cases across
+Recorded verification: 15 Python unit tests; 27 RGSS profile cases across
 Ruby 1.8.7, 1.9.3 and 3.2.3 (3.1 still pending); PMJS ARM64 package
 inventory/native-addon self-test (317 files); two actual Quix ARM64 synthetic
 MV/MZ boots, profile enable/disable and localStorage reopen; actual PMJS
@@ -169,7 +169,7 @@ held-button release, actual patched frame loop, and native audio position.
 `qa_duo_ui.py` applies the exact frontend diff and compiles its actual scanner
 against synthetic XP/MV/MZ projects, Korean paths and ambiguous files.
 All three modified frontend C++ translation units passed host syntax checking, and the complete Beta74 host frontend linked successfully with make -j2 host.
-This does not certify the ARM64 firmware UI or real device.
+The complete frontend was also cross-linked to ARM64 with ALSA enabled; QEMU 640x480 and 1024x768 both passed F tap, A/B resume and F+Start quit routing. Host/ARM64 QA uses Ubuntu libraries, not a hardware display test.
 
 `stage_pmjs.py .duolite-qa/stage-new` creates a new **local, unqualified**
 root tree and inventory, verifies the upstream archive and aggregate payload,
@@ -180,8 +180,7 @@ manifest remains for provenance; downstream manifest records modified files.
 Full third-party license/corresponding-source review and image size checks
 must precede distribution.
 
-PMJS preparation checks both the state and save directory ancestry and refuses
-unsafe links or non-directory ancestors. A regression test verified that a
+PMJS preparation checks state, asset cache and save directory ancestry and refuses unsafe links or non-directory ancestors. Generated config and plugin adapter are published as one content-addressed generation; interrupted first writes or publication leave prior generations and saves untouched. A regression test verified that a
 linked save root does not write into the linked destination. The save ID is
 stable under a changed mount prefix only if the path relative to data remains
 unchanged; moving/renaming a game creates a new ID. Do not silently claim
